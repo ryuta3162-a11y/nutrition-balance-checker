@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>栄養バランス診断 | Nutrition Balance Check</title>
+    
+    <!-- Google Fonts & Tailwind -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: { 50: '#f0fdf4', 100: '#dcfce7', 200: '#bbf7d0', 500: '#22c55e', 600: '#16a34a', 700: '#15803d', 800: '#166534', 900: '#14532d' }
+                    },
+                    animation: { 'fade-in-up': 'fadeInUp 0.5s ease-out' },
+                    keyframes: {
+                        fadeInUp: { '0%': { opacity: '0', transform: 'translateY(10px)' }, '100%': { opacity: '1', transform: 'translateY(0)' } }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { font-family: 'Noto Sans JP', sans-serif; -webkit-font-smoothing: antialiased; }
+        .shadow-soft { box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05); }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+
+    <!-- React & Libraries via ESM -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "recharts": "https://esm.sh/recharts@2.10.3?deps=react@18.2.0",
+        "lucide-react": "https://esm.sh/lucide-react@0.344.0?deps=react@18.2.0"
+      }
+    }
+    </script>
+    <!-- Babel Standalone -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-gray-50 text-gray-800">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useRef, useMemo, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer, Radar as RadarElement } from 'recharts';
+        import * as Lucide from 'lucide-react';
+
+        const { 
+            Activity, ArrowRight, CheckCircle, ChevronDown, RefreshCcw, 
+            Sparkles, ArrowLeft, Check, User, Mail, Utensils, FileText, Send, Clock, Home, Heart
+        } = Lucide;
+
+        // --- 定数・設定 ---
+        const GOOGLE_SCRIPT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxZemRhV8fb5Vk0rDvsS_UIjECST892akspCUD9ypGqFIFKo7oVJeNC2r5EFLDi5Xe9/exec";
+
+        const QUESTIONS = [
+            { id: 1, title: "食事の時間は毎日決まっていますか？（朝食抜きや深夜の食事がない）", shortTitle: "規則性", options: [{ value: 1, label: "決まっていない" }, { value: 2, label: "ほとんど決まっていない" }, { value: 3, label: "時々決まっている" }, { value: 4, label: "ほとんど決まっている" }, { value: 5, label: "決まっている" }] },
+            { id: 2, title: "毎食「主食・主菜・副菜」の3点セットを揃えていますか？", shortTitle: "バランス", options: [{ value: 1, label: "揃えていない" }, { value: 2, label: "ほとんど揃えていない" }, { value: 3, label: "時々揃えている" }, { value: 4, label: "ほとんど揃えている" }, { value: 5, label: "毎食揃えている" }] },
+            { id: 3, title: "1食に手のひら両手分（約120g）の野菜を食べていますか？", shortTitle: "野菜摂取", options: [{ value: 1, label: "食べていない" }, { value: 2, label: "ほとんど食べていない" }, { value: 3, label: "時々食べている" }, { value: 4, label: "ほとんど食べている" }, { value: 5, label: "毎食食べている" }] },
+            { id: 4, title: "1食に手のひら片手分（約20g）のたんぱく質を食べていますか？", shortTitle: "たんぱく質", options: [{ value: 1, label: "食べていない" }, { value: 2, label: "ほとんど食べていない" }, { value: 3, label: "時々食べている" }, { value: 4, label: "ほとんど食べている" }, { value: 5, label: "毎食食べている" }] },
+            { id: 5, title: "毎食、満腹になるまで食べず「腹八分目」で終えていますか？", shortTitle: "腹八分目", options: [{ value: 1, label: "満腹以上食べてしまう" }, { value: 2, label: "満腹まで食べる" }, { value: 3, label: "時々満腹まで食べる" }, { value: 4, label: "ほとんど終えている" }, { value: 5, label: "終えている" }] }
+        ];
+
+        const ITEM_ADVICE_MAP = {
+            1: "「まずは体内時計のリセットを」 食事の時間がバラバラだと、太りやすくなったり自律神経が乱れたりします。まずは「朝食を食べる」ことから始め、リズムを整えましょう。",
+            2: "「定食スタイルを意識して」 丼ものや麺類だけで済ませていませんか？「主食（炭水化物）、主菜（たんぱく質）、副菜（野菜）」を揃えるだけで、代謝がスムーズになります。",
+            3: "「かさを減らして賢く摂取」 生野菜だと両手分は大変ですが、加熱すればグッと小さくなります。スープや煮物にすることで、無理なく目標量をクリアしましょう。",
+            4: "「筋肉と肌の源を欠かさずに」 1食でもたんぱく質が不足すると、筋肉量の減少や肌荒れの原因に。肉・魚・卵・大豆製品を毎食「片手一盛り」分、取り入れましょう。",
+            5: "「あと一口、で止める勇気」 満腹まで食べると消化に負担がかかり、眠気や胃もたれの原因に。よく噛んで「もう少し食べたいな」で止めるのが、若々しさを保つコツです。"
+        };
+
+        // --- 個別相談フォーム コンポーネント ---
+        const ConsultationForm = ({ answers, onBack, onComplete }) => {
+            const [formData, setFormData] = useState({
+                name: '', age: '', gender: '', email: '', livingSituation: '', mealCount: '', eatingOutFrequency: '',
+                medicalHistory: '', symptoms: [], exerciseHabits: '', consultationPurpose: [], consultationExperience: '', content: ''
+            });
+            const [isSubmitting, setIsSubmitting] = useState(false);
+
+            const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+            const toggleItem = (field, val) => {
+                const arr = formData[field].includes(val) ? formData[field].filter(i => i !== val) : [...formData[field], val];
+                setFormData({ ...formData, [field]: arr });
+            };
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setIsSubmitting(true);
+                const params = new URLSearchParams();
+                params.append('type', 'consultation');
+                params.append('timestamp', new Date().toLocaleString('ja-JP'));
+                
+                // フォームデータのセット
+                Object.keys(formData).forEach(key => {
+                    params.append(key, Array.isArray(formData[key]) ? formData[key].join(', ') : formData[key]);
+                });
+                
+                // 診断スコアの紐付け
+                QUESTIONS.forEach(q => {
+                    params.append(`diag_Q${q.id}_score`, answers[q.id] || "");
+                });
+
+                try {
+                    await fetch(GOOGLE_SCRIPT_WEB_APP_URL, { method: 'POST', mode: 'no-cors', body: params });
+                    onComplete();
+                } catch (err) {
+                    alert('送信中にエラーが発生しました。インターネット接続を確認してください。');
+                } finally {
+                    setIsSubmitting(false);
+                }
+            };
+
+            const RadioTile = ({ label, name, value }) => (
+                <label className={`flex-1 flex items-center justify-center px-3 py-3 rounded-xl border-2 cursor-pointer transition-all text-xs sm:text-sm font-bold 
+                    ${formData[name] === value ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-gray-100 bg-white text-gray-500 hover:border-brand-200'}`}>
+                    <input type="radio" name={name} value={value} checked={formData[name] === value} onChange={handleChange} className="sr-only" required />
+                    {label}
+                </label>
+            );
+
+            return (
+                <div className="max-w-2xl mx-auto px-4 py-12 animate-fade-in-up">
+                    <button onClick={onBack} className="flex items-center gap-2 text-gray-500 mb-8 font-bold hover:text-brand-600 transition-colors">
+                        <ArrowLeft size={18} /> 診断結果に戻る
+                    </button>
+                    <h2 className="text-3xl font-black text-gray-800 text-center mb-10 tracking-tight">個別栄養相談申し込み</h2>
+                    <form onSubmit={handleSubmit} className="space-y-8 text-left">
+                        
+                        {/* 基本情報 */}
+                        <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-soft border border-gray-100 space-y-6">
+                            <h3 className="text-lg font-bold flex items-center gap-2 text-brand-700 border-b pb-2"><User size={20}/> 基本情報</h3>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2 text-left">氏名 (必須)</label>
+                                <input type="text" name="name" required value={formData.name} onChange={handleChange} className="w-full px-5 py-3 rounded-xl border-2 border-gray-100 bg-gray-50 focus:bg-white focus:border-brand-500 outline-none transition-all" placeholder="例：山田 花子" />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">年齢 (必須)</label>
+                                    <div className="flex gap-2 flex-wrap">
+                                        {['20代', '30代', '40代', '50代以上'].map(v => <RadioTile key={v} label={v} name="age" value={v} />)}
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">性別 (必須)</label>
+                                    <div className="flex gap-2">
+                                        {['男性', '女性', '回答なし'].map(v => <RadioTile key={v} label={v} name="gender" value={v} />)}
+                                    </div>
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">メールアドレス (必須)</label>
+                                <input type="email" name="email" required value={formData.email} onChange={handleChange} className="w-full px-5 py-3 rounded-xl border-2 border-gray-100 bg-gray-50 focus:bg-white focus:border-brand-500 outline-none transition-all" placeholder="example@email.com" />
+                            </div>
+                        </div>
+
+                        {/* 生活習慣・食生活 */}
+                        <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-soft border border-gray-100 space-y-6">
+                            <h3 className="text-lg font-bold flex items-center gap-2 text-brand-700 border-b pb-2"><Utensils size={20}/> 生活習慣・食生活</h3>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">居住形態 (必須)</label>
+                                <div className="flex gap-2 flex-wrap">
+                                    {['一人暮らし', '家族と同居', 'その他'].map(v => <RadioTile key={v} label={v} name="livingSituation" value={v} />)}
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">1日の食事回数</label>
+                                    <div className="flex gap-2 flex-wrap">
+                                        {['1回', '2回', '3回', '4回以上'].map(v => <RadioTile key={v} label={v} name="mealCount" value={v} />)}
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">外食・コンビニ頻度</label>
+                                    <div className="flex gap-2 flex-wrap">
+                                        {['ほぼなし', '週1〜2', '週3〜4', 'ほぼ毎日'].map(v => <RadioTile key={v} label={v} name="eatingOutFrequency" value={v} />)}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 健康・運動状態 */}
+                        <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-soft border border-gray-100 space-y-6">
+                            <h3 className="text-lg font-bold flex items-center gap-2 text-brand-700 border-b pb-2"><Heart size={20}/> 健康・運動状態</h3>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">既往歴（持病など）</label>
+                                <textarea name="medicalHistory" rows={2} value={formData.medicalHistory} onChange={handleChange} 
+                                    className="w-full px-5 py-3 rounded-xl border-2 border-gray-100 bg-gray-50 focus:bg-white focus:border-brand-500 outline-none transition-all" 
+                                    placeholder="特になければ空欄で構いません"></textarea>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">現在の体調・気になる症状 (複数可)</label>
+                                <div className="flex gap-2 flex-wrap">
+                                    {['特になし', '便秘', '貧血', '食欲不振', 'むくみ', '疲れやすい'].map(v => (
+                                        <button key={v} type="button" onClick={() => toggleItem('symptoms', v)} 
+                                            className={`px-4 py-2 rounded-xl border-2 font-bold text-xs transition-all ${formData.symptoms.includes(v) ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-gray-100 text-gray-500'}`}>{v}</button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">運動習慣 (必須)</label>
+                                <div className="flex gap-2 flex-wrap">
+                                    {['なし', '週1〜2', '週3回以上'].map(v => <RadioTile key={v} label={v} name="exerciseHabits" value={v} />)}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 相談内容 */}
+                        <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-soft border border-gray-100 space-y-6">
+                            <h3 className="text-lg font-bold flex items-center gap-2 text-brand-700 border-b pb-2"><FileText size={20}/> ご相談内容</h3>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">目的 (必須・複数可)</label>
+                                <div className="flex gap-2 flex-wrap">
+                                    {['ダイエット', '筋肉増強', '体調改善', '美容・美肌', '食習慣改善'].map(v => (
+                                        <button key={v} type="button" onClick={() => toggleItem('consultationPurpose', v)} 
+                                            className={`px-4 py-2 rounded-xl border-2 font-bold text-xs transition-all ${formData.consultationPurpose.includes(v) ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-gray-100 text-gray-500'}`}>{v}</button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">栄養相談の経験 (必須)</label>
+                                <div className="flex gap-2 flex-wrap">
+                                    {['初めて', '経験あり'].map(v => <RadioTile key={v} label={v} name="consultationExperience" value={v} />)}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">詳しい相談内容 (必須)</label>
+                                <textarea name="content" required rows={4} value={formData.content} onChange={handleChange} 
+                                    className="w-full px-5 py-3 rounded-xl border-2 border-gray-100 bg-gray-50 focus:bg-white focus:border-brand-500 outline-none transition-all" 
+                                    placeholder="具体的な悩みや、どうなりたいかをご記入ください。"></textarea>
+                            </div>
+                        </div>
+
+                        <button type="submit" disabled={isSubmitting} 
+                            className="w-full py-5 bg-brand-600 text-white rounded-2xl font-black text-xl shadow-xl hover:bg-brand-700 transition-all flex items-center justify-center gap-3 disabled:bg-gray-300">
+                            {isSubmitting ? '送信中...' : '相談内容を送信する'} <Send size={20} />
+                        </button>
+                    </form>
+                </div>
+            );
+        };
+
+        // --- メインアプリ ---
+        const App = () => {
+            const [answers, setAnswers] = useState({});
+            const [freeComment, setFreeComment] = useState('');
+            const [isSubmitting, setIsSubmitting] = useState(false);
+            const [showResult, setShowResult] = useState(false);
+            const [showConsultation, setShowConsultation] = useState(false);
+            const [consultationComplete, setConsultationComplete] = useState(false);
+
+            const isComplete = QUESTIONS.every(q => answers[q.id] !== undefined);
+
+            const diagnosis = useMemo(() => {
+                if (!isComplete) return null;
+                const total = Object.values(answers).reduce((a, b) => a + b, 0);
+                
+                let rank = 'C', main = '', sub = '';
+                if (total >= 21) {
+                    rank = 'S'; main = "パーフェクト！"; sub = "素晴らしい食習慣です！今のリズムを維持して、理想の体をキープしましょう。";
+                } else if (total >= 16) {
+                    rank = 'A'; main = "あと一歩！"; sub = "基本はバッチリ。あと少しの意識でさらに良くなります。伸びしろがある項目から見直してみましょう。";
+                } else if (total >= 11) {
+                    rank = 'B'; main = "要注意…！"; sub = "生活リズムや栄養バランスに乱れが出始めています。まずは1つ、できそうな項目から改善を。";
+                } else {
+                    rank = 'D'; main = "見直しが必要！"; sub = "体がお疲れではありませんか？将来の健康のために、少しずつ食生活を整えていく準備をしましょう。";
+                }
+
+                const advices = QUESTIONS
+                    .filter(q => answers[q.id] <= 2)
+                    .map(q => ({ title: q.shortTitle, text: ITEM_ADVICE_MAP[q.id] }));
+
+                return { total, rank, main, sub, advices };
+            }, [answers, isComplete]);
+
+            const handleDiagnosis = async () => {
+                setIsSubmitting(true);
+                const params = new URLSearchParams();
+                params.append('type', 'diagnosis');
+                params.append('timestamp', new Date().toLocaleString('ja-JP'));
+                QUESTIONS.forEach(q => {
+                    params.append(`Q${q.id}_score`, answers[q.id]);
+                    params.append(`Q${q.id}_answer`, q.options.find(o => o.value === answers[q.id])?.label || '');
+                });
+                params.append('free_comment', freeComment);
+                try {
+                    await fetch(GOOGLE_SCRIPT_WEB_APP_URL, { method: 'POST', mode: 'no-cors', body: params });
+                } catch (e) {}
+                setIsSubmitting(false);
+                setShowResult(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+
+            if (showResult && showConsultation && !consultationComplete) {
+                return <ConsultationForm answers={answers} onBack={() => setShowConsultation(false)} onComplete={() => setConsultationComplete(true)} />;
+            }
+
+            if (consultationComplete) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center p-4 bg-gray-50">
+                        <div className="bg-white rounded-[3rem] shadow-2xl p-16 text-center max-w-lg w-full flex flex-col items-center text-gray-800">
+                            <div className="w-24 h-24 bg-brand-100 text-brand-600 rounded-full flex items-center justify-center mb-8"><CheckCircle size={56} /></div>
+                            <h2 className="text-3xl font-black mb-4 tracking-tight">送信完了</h2>
+                            <p className="text-gray-500 mb-12 font-bold leading-relaxed">個別相談のお申し込みを受け付けました。<br/>内容を確認し、担当者より折り返しご連絡いたします。</p>
+                            <button onClick={() => window.location.reload()} className="w-full bg-gray-900 text-white py-5 rounded-2xl font-black text-lg shadow-xl hover:bg-black transition-all">トップに戻る</button>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen pb-20 selection:bg-brand-100">
+                    <header className="bg-gradient-to-br from-green-900 to-brand-700 text-white pt-16 pb-32 px-4 relative overflow-hidden text-center">
+                        <div className="absolute top-0 right-0 w-96 h-96 bg-white opacity-5 rounded-full transform translate-x-1/2 -translate-y-1/2 blur-3xl"></div>
+                        <div className="max-w-3xl mx-auto relative z-10 animate-fade-in-up">
+                            <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md px-5 py-2 rounded-full text-green-50 font-bold text-sm mb-8 border border-white/20">
+                                <Activity size={16} /> 管理栄養士監修診断
+                            </div>
+                            <h1 className="text-4xl md:text-6xl font-black mb-8 leading-tight tracking-tight text-white">あなたの食生活、<br/><span className="text-yellow-300 underline decoration-brand-400 decoration-wavy underline-offset-8">足りていますか？</span></h1>
+                            <p className="text-brand-50 text-lg md:text-xl max-w-xl mx-auto mb-10 opacity-90 font-medium leading-relaxed">
+                                5つの質問に答えるだけで、今のあなたの栄養バランス状態を「見える化」します。
+                            </p>
+                            {!showResult && (
+                                <button onClick={() => document.getElementById('survey-start')?.scrollIntoView({ behavior: 'smooth' })}
+                                    className="bg-white text-brand-700 px-10 py-4 rounded-full font-black text-lg shadow-xl hover:scale-105 transition-all flex items-center gap-2 mx-auto text-center">
+                                    診断をスタート <ChevronDown size={20} />
+                                </button>
+                            )}
+                        </div>
+                    </header>
+
+                    {!showResult ? (
+                        <main id="survey-start" className="max-w-2xl mx-auto px-4 -mt-20 relative z-20 space-y-8 text-center">
+                            {QUESTIONS.map(q => (
+                                <div key={q.id} className="bg-white rounded-3xl shadow-soft border border-gray-100 p-6 sm:p-8 text-left animate-fade-in-up">
+                                    <div className="flex gap-4 mb-6 items-center">
+                                        <span className="w-10 h-10 bg-brand-500 text-white rounded-xl flex items-center justify-center font-black text-left">Q{q.id}</span>
+                                        <h3 className="font-bold text-lg leading-snug">{q.title}</h3>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {q.options.map(o => (
+                                            <button key={o.value} onClick={() => setAnswers({ ...answers, [q.id]: o.value })} 
+                                                className={`w-full text-left p-4 rounded-xl border-2 transition-all flex justify-between items-center ${answers[q.id] === o.value ? 'border-brand-500 bg-brand-50 shadow-inner' : 'border-gray-50 bg-gray-50 hover:border-brand-200'}`}>
+                                                <span className={answers[q.id] === o.value ? 'font-bold text-brand-700' : ''}>{o.label}</span> 
+                                                {answers[q.id] === o.value && <Check size={18} className="text-brand-600 stroke-[3]" />}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                            <div className="bg-white rounded-3xl shadow-soft border border-gray-100 p-6 sm:p-8 text-left">
+                                <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                                    <span className="bg-gray-100 text-gray-500 text-[10px] px-2 py-1 rounded-md font-black uppercase">Optional</span> お悩み・相談内容
+                                </h3>
+                                <textarea value={freeComment} onChange={(e) => setFreeComment(e.target.value)} rows={4} className="w-full p-5 border-2 border-gray-100 rounded-2xl focus:border-brand-500 outline-none bg-gray-50 text-base" placeholder="例：最近疲れが取れにくいなど..."></textarea>
+                            </div>
+                            <div className="py-8 pb-20">
+                                <button onClick={handleDiagnosis} disabled={!isComplete || isSubmitting} 
+                                    className="w-full py-6 bg-brand-600 text-white rounded-2xl font-black text-xl shadow-xl hover:bg-brand-700 transition-all disabled:bg-gray-300 disabled:shadow-none flex items-center justify-center gap-3">
+                                    {isSubmitting ? '診断中...' : '結果を診断する'} <CheckCircle size={24} />
+                                </button>
+                                {!isComplete && <p className="text-center text-red-500 mt-4 text-sm font-bold bg-red-50 py-2 rounded-lg">すべての質問にお答えください</p>}
+                            </div>
+                        </main>
+                    ) : (
+                        <div className="bg-slate-900 text-white mt-[-4rem] pt-24 pb-32 min-h-screen text-center">
+                            <div className="max-w-4xl mx-auto px-4">
+                                <div className="text-center mb-16"><h2 className="text-4xl font-black mb-4 text-gray-100">診断結果</h2><p className="text-brand-400 font-bold uppercase tracking-widest text-sm">Diagnosis Result</p></div>
+                                <div className="grid md:grid-cols-2 gap-12 text-left items-start">
+                                    <div className="w-full aspect-square bg-white rounded-[2.5rem] p-6 shadow-2xl relative overflow-hidden">
+                                        <div className="absolute inset-0 bg-brand-500 opacity-5"></div>
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <RadarChart cx="50%" cy="50%" outerRadius="65%" data={QUESTIONS.map(q => ({ subject: q.shortTitle, A: answers[q.id] }))}>
+                                                <PolarGrid stroke="#e2e8f0" /><PolarAngleAxis dataKey="subject" tick={{ fill: '#475569', fontSize: 12, fontWeight: 700 }} /><PolarRadiusAxis domain={[0, 5]} tick={false} axisLine={false} /><RadarElement dataKey="A" stroke="#16a34a" strokeWidth={4} fill="#22c55e" fillOpacity={0.5} />
+                                            </RadarChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                    <div className="space-y-8 animate-fade-in-up text-left">
+                                        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-[2rem] p-8 shadow-inner text-center">
+                                            <div className="flex items-baseline justify-center gap-4 mb-4 border-b border-white/10 pb-4">
+                                                <span className="text-gray-400 text-xs font-bold uppercase tracking-tighter text-left">評価ランク</span>
+                                                <span className="text-7xl font-black text-brand-400 drop-shadow-glow">{diagnosis.rank}</span>
+                                            </div>
+                                            <h3 className="text-2xl font-bold mb-3 text-white">{diagnosis.main}</h3>
+                                            <p className="text-gray-400 text-sm leading-relaxed font-medium">{diagnosis.sub}</p>
+                                        </div>
+                                        {diagnosis.advices.length > 0 && (
+                                            <div className="space-y-4">
+                                                <h4 className="font-bold text-yellow-300 flex items-center gap-2 text-lg"><Sparkles size={20} /> 改善アドバイス</h4>
+                                                {diagnosis.advices.map((adv, i) => (
+                                                    <div key={i} className="bg-brand-900/40 p-5 rounded-2xl border border-brand-500/30 shadow-sm">
+                                                        <p className="text-yellow-200 font-black text-sm mb-2">{adv.title}</p>
+                                                        <p className="text-gray-200 text-xs leading-relaxed font-medium">{adv.text}</p>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div className="space-y-4 pt-4">
+                                            <button onClick={() => setShowConsultation(true)} 
+                                                className="w-full py-5 bg-brand-500 hover:bg-brand-400 text-white rounded-2xl font-black text-lg shadow-xl shadow-brand-500/20 transition-all flex items-center justify-center gap-3 active:scale-95 text-center">
+                                                管理栄養士に詳しく相談する <ArrowRight size={20} />
+                                            </button>
+                                            <p className="text-center text-xs text-gray-500">※相談は無料です。個別のアドバイスをご提案します。</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="text-center mt-20">
+                                    <button onClick={() => { setShowResult(false); setAnswers({}); setFreeComment(''); }} className="text-gray-500 font-bold hover:text-white transition-colors flex items-center gap-2 mx-auto underline underline-offset-4">
+                                        <RefreshCcw size={16} /> もう一度診断する
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const container = document.getElementById('root');
+        const root = createRoot(container);
+        root.render(<App />);
+    </script>
+</body>
+</html>
